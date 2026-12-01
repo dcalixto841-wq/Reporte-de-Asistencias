@@ -204,6 +204,25 @@
   .table-wrap table { min-width:560px; }
   .table-card table { background:var(--surface); }
 
+  .filter-bar {
+    display:flex; flex-wrap:wrap; align-items:flex-end; gap:14px;
+    background:var(--surface); border:1px solid var(--border); border-radius:12px;
+    padding:14px 16px; margin-bottom:14px;
+  }
+  .filter-field { display:flex; flex-direction:column; gap:4px; }
+  .filter-field label { font-size:11.5px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:.02em; }
+  .filter-field select {
+    font: inherit; font-size:13.5px; color:var(--text); background:var(--surface-2);
+    border:1px solid var(--border); border-radius:8px; padding:7px 10px; min-width:190px;
+  }
+  .filter-count { font-size:12.5px; color:var(--muted); margin-right:auto; }
+  .btn-download {
+    font: inherit; font-size:13px; font-weight:700; color:var(--brand-ink); background:var(--brand);
+    border:none; border-radius:8px; padding:9px 16px; cursor:pointer; display:inline-flex; align-items:center; gap:7px;
+  }
+  .btn-download:hover { filter: brightness(1.08); }
+  .btn-download:disabled { opacity:.5; cursor:not-allowed; }
+
   .pill { display:inline-flex; align-items:center; gap:5px; padding:2px 9px; border-radius:999px; font-size:11.5px; font-weight:700; }
   .pill.good { background:var(--good-bg); color: color-mix(in srgb, var(--good) 75%, black 15%); }
   .pill.warning { background:var(--warning-bg); color: color-mix(in srgb, var(--warning) 70%, black 25%); }
@@ -316,6 +335,26 @@
     <p class="section-note" id="note-servicios-mes">Detalle del ultimo mes cerrado: cada servicio solicitado, agrupado por campana/cliente, para ver de un vistazo que se brindo en el mes.</p>
     <div class="table-wrap table-card">
       <table id="table-servicios-mes"></table>
+    </div>
+  </section>
+
+  <section id="sec-explorador">
+    <div class="section-head"><h2>Asistencias por campana y mes</h2><span class="n">filtra y descarga</span></div>
+    <p class="section-note">Explora el detalle de servicios solicitados por cualquier campana/cliente en cualquier mes del periodo, y descarga el resultado filtrado en CSV.</p>
+    <div class="filter-bar">
+      <div class="filter-field">
+        <label for="filtro-mes">Mes</label>
+        <select id="filtro-mes"></select>
+      </div>
+      <div class="filter-field">
+        <label for="filtro-campana">Campana / cliente</label>
+        <select id="filtro-campana"></select>
+      </div>
+      <span class="filter-count" id="filtro-count"></span>
+      <button class="btn-download" id="btn-descargar-filtro" type="button">&#x2B07; Descargar CSV</button>
+    </div>
+    <div class="table-wrap table-card">
+      <table id="table-explorador"></table>
     </div>
   </section>
 
@@ -689,6 +728,92 @@ function stackedBarChart(container, months, seriesList, {height=240}={}) {
     <tbody>${bodyRows}
       <tr style="font-weight:700;"><td class="strong" colspan="2">Total ${MES_NOMBRES[latest]}</td><td class="num">${fmtNum(totalMes)}</td></tr>
     </tbody>`;
+})();
+
+// ---------- Render: explorador de asistencias por campana y mes (filtrable + descarga CSV) ----------
+(function() {
+  const months = DATA.meta.months;
+
+  // Color estable por campana, mismo criterio que la tabla "servicios del mes por cliente"
+  const palette = [css('--series-1'),css('--series-2'),css('--series-3'),css('--series-4'),css('--series-5'),css('--series-6'),css('--series-7')];
+  const colorByCampana = {};
+  DATA.by_campana.forEach((c,i) => { colorByCampana[c.campana] = palette[i % palette.length]; });
+
+  // Dataset plano: una fila por (mes, campana, servicio)
+  const FLAT = [];
+  months.forEach(mo => {
+    const rows = (DATA.detalle_campana_servicio_mes && DATA.detalle_campana_servicio_mes[mo]) || [];
+    rows.forEach(r => FLAT.push({mes: mo, mesLabel: MES_NOMBRES[mo] || mo, campana: r.campana, servicio: r.servicio, count: r.count}));
+  });
+
+  const selMes = document.getElementById('filtro-mes');
+  const selCampana = document.getElementById('filtro-campana');
+  const btnDescargar = document.getElementById('btn-descargar-filtro');
+  const countEl = document.getElementById('filtro-count');
+  const tableEl = document.getElementById('table-explorador');
+
+  selMes.innerHTML = `<option value="">Todos los meses</option>` +
+    months.map(mo => `<option value="${mo}">${MES_NOMBRES[mo] || mo}</option>`).join('');
+  selCampana.innerHTML = `<option value="">Todas las campanas</option>` +
+    DATA.by_campana.map(c => `<option value="${c.campana}">${c.campana}</option>`).join('');
+
+  function csvEscape(v) {
+    const s = String(v);
+    return /[",\n]/.test(s) ? '"' + s.replace(/"/g,'""') + '"' : s;
+  }
+
+  let currentRows = [];
+
+  function render() {
+    const mo = selMes.value, camp = selCampana.value;
+    currentRows = FLAT.filter(r => (!mo || r.mes === mo) && (!camp || r.campana === camp));
+    const total = currentRows.reduce((a,r)=>a+r.count, 0);
+
+    const bodyRows = currentRows.map(r => {
+      const color = colorByCampana[r.campana] || css('--brand');
+      return `
+      <tr>
+        <td class="strong">${MES_CORTO[r.mes] || r.mes}</td>
+        <td><span style="display:inline-block; width:8px; height:8px; border-radius:50%; background:${color}; margin-right:6px; vertical-align:middle;"></span>${r.campana}</td>
+        <td>${r.servicio}</td>
+        <td class="num">${fmtNum(r.count)}</td>
+      </tr>`;
+    }).join('');
+
+    tableEl.innerHTML = currentRows.length ? `
+      <thead><tr><th>Mes</th><th>Campana / cliente</th><th>Servicio</th><th>Asistencias solicitadas</th></tr></thead>
+      <tbody>${bodyRows}
+        <tr style="font-weight:700;"><td class="strong" colspan="3">Total filtrado</td><td class="num">${fmtNum(total)}</td></tr>
+      </tbody>` : `<tbody><tr><td style="padding:16px; color:var(--muted);">Sin asistencias para ese filtro.</td></tr></tbody>`;
+
+    countEl.textContent = currentRows.length ? `${fmtNum(currentRows.length)} filas · ${fmtNum(total)} asistencias` : '';
+    btnDescargar.disabled = currentRows.length === 0;
+  }
+
+  selMes.addEventListener('change', render);
+  selCampana.addEventListener('change', render);
+
+  btnDescargar.addEventListener('click', () => {
+    if (!currentRows.length) return;
+    const header = ['Mes','Campana','Servicio','Asistencias solicitadas'];
+    const lines = [header.join(',')].concat(
+      currentRows.map(r => [r.mesLabel, r.campana, r.servicio, r.count].map(csvEscape).join(','))
+    );
+    const csv = '\uFEFF' + lines.join('\r\n');
+    const blob = new Blob([csv], {type:'text/csv;charset=utf-8;'});
+    const url = URL.createObjectURL(blob);
+    const moLabel = selMes.value ? (MES_NOMBRES[selMes.value]||selMes.value).replace(/\s+/g,'_') : 'todos-los-meses';
+    const campLabel = selCampana.value ? selCampana.value.replace(/\s+/g,'_') : 'todas-las-campanas';
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `asistencias_${campLabel}_${moLabel}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  });
+
+  render();
 })();
 
 // ---------- Render: servicios ----------
